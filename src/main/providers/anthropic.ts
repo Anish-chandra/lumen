@@ -6,8 +6,11 @@ import {
   request,
   type AdapterConfig,
   type ProviderAdapter,
+  type RetryConfig,
   type StreamOutcome,
   type StreamRequest,
+  type ProviderError,
+  withBackoff,
 } from './types';
 
 const API_VERSION = '2023-06-01';
@@ -19,6 +22,10 @@ export class AnthropicAdapter implements ProviderAdapter {
 
   constructor(private readonly config: AdapterConfig) {
     this.baseUrl = normalizeBase(config.baseUrl);
+  }
+
+  async retry<T>(fn: () => Promise<T>, config: RetryConfig = {}): Promise<T> {
+    return withBackoff(fn, config);
   }
 
   private headers(): Record<string, string> {
@@ -50,22 +57,25 @@ export class AnthropicAdapter implements ProviderAdapter {
         return { role: turn.role === 'assistant' ? 'assistant' : 'user', content };
       });
 
-    const res = await request(
-      `${this.baseUrl}/v1/messages`,
-      {
-        method: 'POST',
-        headers: this.headers(),
-        body: JSON.stringify({
-          model: req.model,
-          max_tokens: req.maxTokens ?? 4096,
-          temperature: req.temperature,
-          system: system || undefined,
-          messages,
-          stream: true,
-        }),
-      },
-      signal,
-      120_000,
+    const res = await withBackoff(
+      () => request(
+        `${this.baseUrl}/v1/messages`,
+        {
+          method: 'POST',
+          headers: this.headers(),
+          body: JSON.stringify({
+            model: req.model,
+            max_tokens: req.maxTokens ?? 4096,
+            temperature: req.temperature,
+            system: system || undefined,
+            messages,
+            stream: true,
+          }),
+        },
+        signal,
+        120_000,
+      ),
+      { maxAttempts: 3, baseDelayMs: 2_000, maxDelayMs: 30_000, jitter: true },
     );
 
     const usage = { in: null as number | null, out: null as number | null };

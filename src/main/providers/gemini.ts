@@ -6,8 +6,10 @@ import {
   request,
   type AdapterConfig,
   type ProviderAdapter,
+  type RetryConfig,
   type StreamOutcome,
   type StreamRequest,
+  withBackoff,
 } from './types';
 
 interface GeminiModels {
@@ -26,6 +28,10 @@ export class GeminiAdapter implements ProviderAdapter {
 
   constructor(private readonly config: AdapterConfig) {
     this.baseUrl = normalizeBase(config.baseUrl);
+  }
+
+  async retry<T>(fn: () => Promise<T>, config: RetryConfig = {}): Promise<T> {
+    return withBackoff(fn, config);
   }
 
   private key(): string {
@@ -50,22 +56,25 @@ export class GeminiAdapter implements ProviderAdapter {
       });
 
     const model = req.model.replace(/^models\//, '');
-    const res = await request(
-      `${this.baseUrl}/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse`,
-      {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-goog-api-key': this.key(),
+    const res = await withBackoff(
+      () => request(
+        `${this.baseUrl}/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-goog-api-key': this.key(),
+          },
+          body: JSON.stringify({
+            contents,
+            systemInstruction: system ? { parts: [{ text: system }] } : undefined,
+            generationConfig: { temperature: req.temperature, maxOutputTokens: req.maxTokens },
+          }),
         },
-        body: JSON.stringify({
-          contents,
-          systemInstruction: system ? { parts: [{ text: system }] } : undefined,
-          generationConfig: { temperature: req.temperature, maxOutputTokens: req.maxTokens },
-        }),
-      },
-      signal,
-      120_000,
+        signal,
+        120_000,
+      ),
+      { maxAttempts: 3, baseDelayMs: 2_000, maxDelayMs: 30_000, jitter: true },
     );
 
     const usage = { in: null as number | null, out: null as number | null };

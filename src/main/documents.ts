@@ -6,12 +6,24 @@ const MAX_TEXT_BYTES = 12 * 1024 * 1024;
 const MAX_PAGES = 5000;
 const CHUNK_SIZE = 1200;
 const CHUNK_OVERLAP = 180;
+const CONTEXT_MAX_LENGTH = 8_000; // tokens approx; keep context concise for the model
 
 const STOPWORDS = new Set(
   'a an and are as at be but by for from has have how i if in into is it its of on or that the their then there these this to was were what when where which who why will with you your'.split(
     ' ',
   ),
 );
+
+/** Simple n-gram overlap boost for BM25 when exact tokens are sparse. */
+function ngramBoost(queryTokens: string[], chunkTokens: string[], n: number = 2): number {
+  if (n <= 1) return 0;
+  let boost = 0;
+  for (let i = 0; i <= chunkTokens.length - n; i += 1) {
+    const ngram = chunkTokens.slice(i, i + n).join(' ');
+    if (queryTokens.includes(ngram)) boost += 0.1;
+  }
+  return boost;
+}
 
 export interface ImportDocumentInput {
   name: string;
@@ -97,6 +109,8 @@ export function rankChunks(query: string, chunks: ChunkRow[], limit: number): Re
       const idf = Math.log(1 + (chunks.length - df + 0.5) / (df + 0.5));
       score += idf * ((tf * (k1 + 1)) / (tf + k1 * (1 - b + (b * lengths[index]!) / Math.max(1, avg))));
     }
+    // Add n-gram overlap boost for better precision on technical terms
+    score += ngramBoost(terms, docTokens[index]!, 2);
     return { chunk: { id: chunk.id, documentId: chunk.document_id, page: chunk.page, ordinal: chunk.ordinal, text: chunk.text }, score };
   });
 

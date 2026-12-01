@@ -30,12 +30,21 @@ export interface AdapterConfig {
   headers?: Record<string, string>;
 }
 
+export interface RetryConfig {
+  maxAttempts?: number;
+  baseDelayMs?: number;
+  maxDelayMs?: number;
+  jitter?: boolean;
+}
+
 export interface ProviderAdapter {
   readonly id: ProviderKind;
   readonly locality: 'cloud' | 'local';
   listModels(): Promise<ModelInfo[]>;
   stream(req: StreamRequest, onDelta: (text: string) => void, signal: AbortSignal): Promise<StreamOutcome>;
   test(): Promise<ProviderTestResult>;
+  /** Retry a potentially-retryable error with exponential backoff + jitter. */
+  retry<T>(fn: () => Promise<T>, config?: RetryConfig): Promise<T>;
 }
 
 export class ProviderError extends Error {
@@ -138,6 +147,29 @@ function describeHttp(status: number, body: string): string {
     default:
       return `Provider returned HTTP ${status}.${suffix}`;
   }
+}
+
+/** Retry a potentially-retryable error with exponential backoff + jitter. */
+export async function withBackoff<T>(fn: () => Promise<T>, config: RetryConfig = {}): Promise<T> {
+  const { maxAttempts = 4, baseDelayMs = 1_000, maxDelayMs = 30_000, jitter = true } = config;
+  let lastError: Error | null = null;
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    try {
+      return await fn();
+    } catch (error) {
+      lastError = error as Error;
+      const status = (error as { status?: number })?.status;
+      // Do not retry permanent errors (401, 403, 404) unless explicitly configured
+      if (status && [401, 403, 404].includes(status)) {
+        throw error;
+      }
+      const delayMs = Math.min(baseDelayMs * 2 ** (attempt - 1), maxDelayMs);
+      const jitterMs = jitter ? Math.random() * delayMs * 0.1 : 0;
+      const sleepMs = delayMs + jitterMs;
+      await new Promise<void>((resolve) => setTimeout(resolve, sleepMs));
+    }
+  }
+  throw lastError ?? new Error('Request failed after max attempts.');
 }
 
 /** Split a streaming body into SSE `data:` payloads. */

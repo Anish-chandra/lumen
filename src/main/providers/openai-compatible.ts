@@ -7,8 +7,10 @@ import {
   request,
   type AdapterConfig,
   type ProviderAdapter,
+  type RetryConfig,
   type StreamOutcome,
   type StreamRequest,
+  withBackoff,
 } from './types';
 
 type WireContent =
@@ -46,6 +48,10 @@ export class OpenAiCompatibleAdapter implements ProviderAdapter {
     this.locality = locality;
   }
 
+  async retry<T>(fn: () => Promise<T>, config: RetryConfig = {}): Promise<T> {
+    return withBackoff(fn, config);
+  }
+
   private headers(): Record<string, string> {
     const headers: Record<string, string> = {
       'Content-Type': 'application/json',
@@ -70,22 +76,25 @@ export class OpenAiCompatibleAdapter implements ProviderAdapter {
   }
 
   async stream(req: StreamRequest, onDelta: (text: string) => void, signal: AbortSignal): Promise<StreamOutcome> {
-    const res = await request(
-      `${this.baseUrl}/chat/completions`,
-      {
-        method: 'POST',
-        headers: this.headers(),
-        body: JSON.stringify({
-          model: req.model,
-          messages: this.buildMessages(req),
-          temperature: req.temperature,
-          max_tokens: req.maxTokens ?? undefined,
-          stream: true,
-          stream_options: { include_usage: true },
-        }),
-      },
-      signal,
-      120_000,
+    const res = await withBackoff(
+      () => request(
+        `${this.baseUrl}/chat/completions`,
+        {
+          method: 'POST',
+          headers: this.headers(),
+          body: JSON.stringify({
+            model: req.model,
+            messages: this.buildMessages(req),
+            temperature: req.temperature,
+            max_tokens: req.maxTokens ?? undefined,
+            stream: true,
+            stream_options: { include_usage: true },
+          }),
+        },
+        signal,
+        120_000,
+      ),
+      { maxAttempts: 3, baseDelayMs: 2_000, maxDelayMs: 30_000, jitter: true },
     );
 
     const usage = { in: null as number | null, out: null as number | null };

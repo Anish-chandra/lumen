@@ -6,8 +6,10 @@ import {
   request,
   type AdapterConfig,
   type ProviderAdapter,
+  type RetryConfig,
   type StreamOutcome,
   type StreamRequest,
+  withBackoff,
 } from './types';
 
 interface TagsResponse {
@@ -23,6 +25,10 @@ export class OllamaAdapter implements ProviderAdapter {
     this.baseUrl = normalizeBase(config.baseUrl);
   }
 
+  async retry<T>(fn: () => Promise<T>, config: RetryConfig = {}): Promise<T> {
+    return withBackoff(fn, config);
+  }
+
   private headers(): Record<string, string> {
     const headers: Record<string, string> = { 'Content-Type': 'application/json' };
     // Ollama ignores the key, but some reverse proxies require one.
@@ -31,24 +37,27 @@ export class OllamaAdapter implements ProviderAdapter {
   }
 
   async stream(req: StreamRequest, onDelta: (text: string) => void, signal: AbortSignal): Promise<StreamOutcome> {
-    const res = await request(
-      `${this.baseUrl}/api/chat`,
-      {
-        method: 'POST',
-        headers: this.headers(),
-        body: JSON.stringify({
-          model: req.model,
-          messages: req.turns.map((turn) => ({
-            role: turn.role,
-            content: turn.content,
-            images: turn.images?.map((i) => i.base64),
-          })),
-          stream: true,
-          options: { temperature: req.temperature },
-        }),
-      },
-      signal,
-      300_000,
+    const res = await withBackoff(
+      () => request(
+        `${this.baseUrl}/api/chat`,
+        {
+          method: 'POST',
+          headers: this.headers(),
+          body: JSON.stringify({
+            model: req.model,
+            messages: req.turns.map((turn) => ({
+              role: turn.role,
+              content: turn.content,
+              images: turn.images?.map((i) => i.base64),
+            })),
+            stream: true,
+            options: { temperature: req.temperature },
+          }),
+        },
+        signal,
+        300_000,
+      ),
+      { maxAttempts: 3, baseDelayMs: 2_000, maxDelayMs: 60_000, jitter: true },
     );
 
     const usage = { in: null as number | null, out: null as number | null };

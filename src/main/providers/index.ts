@@ -6,7 +6,7 @@ import { AnthropicAdapter } from './anthropic';
 import { GeminiAdapter } from './gemini';
 import { OllamaAdapter } from './ollama';
 import { OpenAiCompatibleAdapter } from './openai-compatible';
-import { ProviderError, type AdapterConfig, type ProviderAdapter } from './types';
+import { ProviderError, type AdapterConfig, type ProviderAdapter, withBackoff, RetryConfig } from './types';
 
 const CLOUD_IDS: ProviderKind[] = ['openai', 'anthropic', 'gemini', 'groq', 'deepseek', 'openrouter'];
 
@@ -84,13 +84,19 @@ export class ProviderService {
   async models(kind: ProviderKind, refresh = false): Promise<ModelInfo[]> {
     const cached = this.modelCache.get(kind);
     if (!refresh && cached && Date.now() - cached.at < 5 * 60_000) return cached.models;
-    const models = await this.adapter(kind).listModels();
+    const models = await withBackoff(
+      () => this.adapter(kind).listModels(),
+      { maxAttempts: 3, baseDelayMs: 2_000, maxDelayMs: 30_000, jitter: true },
+    );
     this.modelCache.set(kind, { at: Date.now(), models });
     return models;
   }
 
   async test(kind: ProviderKind): Promise<ProviderTestResult> {
-    const result = await this.adapter(kind).test();
+    const result = await withBackoff(
+      () => this.adapter(kind).test(),
+      { maxAttempts: 2, baseDelayMs: 1_000, maxDelayMs: 15_000, jitter: true },
+    );
     if (result.ok && result.models) {
       this.modelCache.set(kind, { at: Date.now(), models: result.models });
     }

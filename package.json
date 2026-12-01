@@ -1,7 +1,7 @@
 {
   "name": "lumen-desktop",
   "productName": "Lumen",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Lumen — a private, local-first AI desktop workspace for chat, code, study and research.",
   "author": {
     "name": "Lumen"

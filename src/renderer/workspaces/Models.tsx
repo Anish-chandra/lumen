@@ -315,6 +315,13 @@ export function ModelsWorkspace() {
                                 <span className="block truncate text-[9.5px] text-muted">{model.id}</span>
                               </span>
                               {model.capabilities.includes('vision') ? <Badge tone="brand">vision</Badge> : null}
+                              {model.capabilities.includes('tools') ? <Badge tone="brand">tools</Badge> : null}
+                              {model.capabilities.includes('reasoning') ? <Badge tone="brand">reasoning</Badge> : null}
+                              {model.contextLength != null ? (
+                                <span className="text-[9px] text-muted">
+                                  ctx:{model.contextLength}
+                                </span>
+                              ) : null}
                             </button>
                           ))}
                         </div>
